@@ -845,18 +845,12 @@ class PlanManager:
 
 	def restaurar_plano(self):
 		"""Volta o plano para os padrões: dia atual 1, plano não
-		iniciado, dia inicial e data de início apagados — na
-		próxima vez a tela de boas-vindas aparece de novo. Também
-		desmarca os capítulos do plano em capitulos_lidos.json
-		(quem só abriu um capítulo para olhar, sem terminar, não
-		fica com ele marcado) — capítulos fora do plano, lidos na
-		leitura normal, são mantidos. Atenção: se o leitor leu de
-		verdade um capítulo do plano fora do plano, restaurar
-		também desmarca esse capítulo."""
-		try:
-			self.readManager.remove_many(list(self._capitulo_para_dia.keys()))
-		except Exception:
-			pass
+		iniciado, dia inicial, data de início e capítulos lidos
+		no plano apagados — na próxima vez a tela de boas-vindas
+		aparece de novo. Mexe SÓ no progresso do plano
+		(plano_progresso.json): a leitura normal não é tocada —
+		os capítulos marcados como lidos fora do plano continuam
+		marcados."""
 		# Os lembretes não são apagados: restaurar só zera o
 		# progresso. O registro de "já avisado hoje" e o do último
 		# aviso são apagados junto, porque o dia 1 volta a estar
@@ -4446,10 +4440,8 @@ class BibliaFrame(wx.Frame):
 		data de início (a data do dia 1) e data do término (a data
 		do dia 365), e os botões "Lembrete" e "Restaurar plano para
 		os padrões". Restaurar pede confirmação primeiro ("Tem
-		certeza? ..."): apaga o progresso do plano em
-		plano_progresso.json e desmarca os capítulos do plano em
-		capitulos_lidos.json — capítulos lidos fora do plano são
-		mantidos — mas NÃO apaga os lembretes configurados. Depois
+		certeza? ..."): apaga só o progresso do plano em
+		plano_progresso.json — a leitura normal não é tocada — mas NÃO apaga os lembretes configurados. Depois
 		de restaurar, volta para a tela de boas-vindas. As
 		informações ficam em texto fixo, e o NVDA lê o conteúdo
 		do diálogo diretamente ao abrir; o Tab chega aos botões.
@@ -4484,7 +4476,7 @@ class BibliaFrame(wx.Frame):
 		btnLembrete.Bind(wx.EVT_BUTTON, _aoLembrete)
 
 		def _aoRestaurar(event):
-			confirmar = wx.MessageBox("Tem certeza? Isso apaga todo o progresso do plano, volta para o dia 1 e desmarca os capítulos do plano como não lidos.", "Restaurar plano", wx.YES_NO | wx.ICON_WARNING)
+			confirmar = wx.MessageBox("Tem certeza? Isso apaga todo o progresso do plano e volta para o dia 1.", "Restaurar plano", wx.YES_NO | wx.ICON_WARNING)
 			if confirmar != wx.YES:
 				return
 			pm.restaurar_plano()
