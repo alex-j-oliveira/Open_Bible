@@ -512,7 +512,10 @@ class PlanManager:
 	como os outros dados do usuário — e entra no backup junto com eles.
 
 	Um dia só está concluído quando TODOS os capítulos dele já foram
-	lidos (capitulos_lidos.json, via ReadChaptersManager). Não há botão
+	lidos no plano (conjunto "capitulos_lidos" em
+	plano_progresso.json, separado da leitura normal: marcar um
+	capítulo como lido fora do plano não conclui o dia, e ler pelo
+	plano não marca a leitura normal). Não há botão
 	para marcar o dia à mão. Um capítulo do plano só conta como lido
 	quando o leitor termina ele — apertando "Próximo" para avançar
 	para o próximo capítulo do dia, ou confirmando no diálogo de
@@ -530,6 +533,22 @@ class PlanManager:
 		self._capitulo_para_dia = {}
 		self._carregar_plano()
 		self._progresso = self._carregar_progresso()
+		# Migração única: o progresso do plano passa a ficar só
+		# em plano_progresso.json. Quem já tinha iniciado o plano
+		# traz as marcações dos capítulos do plano que já estavam
+		# em capitulos_lidos.json — sem apagar nada de lá (a
+		# leitura normal continua com as marcas dela). Só roda
+		# uma vez: a presença da chave "capitulos_lidos" no
+		# progresso marca que já migrou. Quem nunca iniciou o
+		# plano começa com o conjunto vazio.
+		if self._progresso.get("iniciado") and "capitulos_lidos" not in self._progresso and readManager is not None:
+			try:
+				lidos = sorted(f"{sigla}-{cap}" for sigla, cap in self._capitulo_para_dia if readManager.is_read(sigla, cap))
+			except Exception:
+				lidos = []
+			self._progresso["capitulos_lidos"] = lidos
+			self._salvar_progresso()
+		self._lidos_plano = {str(x) for x in (self._progresso.get("capitulos_lidos") or []) if isinstance(x, str)}
 		# Migração: o dia em que o plano começou (dia_inicial) só
 		# passou a ser guardado depois. Quem já usava o plano antes
 		# disso começou no maior entre o dia guardado e o dia
@@ -606,6 +625,7 @@ class PlanManager:
 			dados = self._carregar_progresso()
 			if isinstance(dados, dict):
 				self._progresso = dados
+				self._lidos_plano = {str(x) for x in (dados.get("capitulos_lidos") or []) if isinstance(x, str)}
 		except Exception:
 			pass
 
@@ -706,12 +726,29 @@ class PlanManager:
 		except Exception:
 			return True
 
+	def capitulo_lido_plano(self, sigla, cap):
+		"""O capítulo já foi lido NO PLANO? O progresso do plano
+		fica só em plano_progresso.json, separado da leitura
+		normal: marcar um capítulo como lido fora do plano não
+		conclui o dia, e ler pelo plano não marca a leitura
+		normal."""
+		return f"{sigla}-{cap}" in self._lidos_plano
+
+	def marcar_capitulo_lido_plano(self, sigla, cap):
+		"""Marca o capítulo como lido no plano (só no plano)."""
+		chave = f"{sigla}-{cap}"
+		if chave in self._lidos_plano:
+			return
+		self._lidos_plano.add(chave)
+		self._progresso["capitulos_lidos"] = sorted(self._lidos_plano)
+		self._salvar_progresso()
+
 	def dia_concluido(self, n):
 		leituras = self.dias.get(n, [])
 		if not leituras:
 			return False
 		for livro, cap in leituras:
-			if self.readManager.is_read(livro, cap):
+			if self.capitulo_lido_plano(livro, cap):
 				continue
 			if not self.capitulo_disponivel(livro, cap):
 				# Capítulo que não existe nesta versão da Bíblia
@@ -889,6 +926,7 @@ class PlanManager:
 			if chave in self._progresso}
 		self._progresso = {"dia_atual": 1, "iniciado": False}
 		self._progresso.update(lembretes)
+		self._lidos_plano = set()
 		self._salvar_progresso()
 
 
@@ -4419,7 +4457,7 @@ class BibliaFrame(wx.Frame):
 			nome = NOMES_LIVROS.get(sigla, sigla)
 			if not self.planManager.capitulo_disponivel(sigla, cap):
 				marcado = " — indisponível nesta versão"
-			elif self.readManager.is_read(sigla, cap):
+			elif self.planManager.capitulo_lido_plano(sigla, cap):
 				marcado = " — concluído"
 			else:
 				marcado = " — incompleto"
@@ -4851,7 +4889,7 @@ class BibliaFrame(wx.Frame):
 		for sigla, cap in leituras:
 			if not self.planManager.capitulo_disponivel(sigla, cap):
 				continue
-			if not self.readManager.is_read(sigla, cap):
+			if not self.planManager.capitulo_lido_plano(sigla, cap):
 				alvo = (sigla, cap)
 				break
 		if alvo is None:
@@ -4893,7 +4931,7 @@ class BibliaFrame(wx.Frame):
 		# conclusão aparecer quando todos os capítulos do dia já
 		# foram terminados.
 		try:
-			self.readManager.mark_read(self.livroAtual, self.capituloAtual)
+			self.planManager.marcar_capitulo_lido_plano(self.livroAtual, self.capituloAtual)
 		except Exception:
 			pass
 		if indice < len(leituras) - 1:
@@ -4906,7 +4944,7 @@ class BibliaFrame(wx.Frame):
 			return
 		self.anunciar("Ainda há capítulos não lidos neste dia.")
 		for sigla, cap in leituras:
-			if self.planManager.capitulo_disponivel(sigla, cap) and not self.readManager.is_read(sigla, cap):
+			if self.planManager.capitulo_disponivel(sigla, cap) and not self.planManager.capitulo_lido_plano(sigla, cap):
 				self.planoDiaAtual = dia
 				self.planoLeituras = leituras
 				self._abrirCapituloPlano(sigla, cap)
