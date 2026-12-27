@@ -549,39 +549,6 @@ class PlanManager:
 			self._progresso["capitulos_lidos"] = lidos
 			self._salvar_progresso()
 		self._lidos_plano = {str(x) for x in (self._progresso.get("capitulos_lidos") or []) if isinstance(x, str)}
-		# Migração: o dia em que o plano começou (dia_inicial) só
-		# passou a ser guardado depois. Quem já usava o plano antes
-		# disso começou no maior entre o dia guardado e o dia
-		# seguinte ao último dia concluído — assim um número
-		# guardado antigo (de quando só olhar outro dia mudava o
-		# dia atual) não vira centenas de dias perdidos sem
-		# sentido. A data de início (data_inicio) é guardada
-		# junto, no bloco abaixo.
-		if self._progresso.get("iniciado") and "dia_inicial" not in self._progresso:
-			try:
-				ultimo = 0
-				for n in range(365, 0, -1):
-					if self.dia_concluido(n):
-						ultimo = n
-						break
-				self._progresso["dia_inicial"] = min(max(self.get_dia_atual(), ultimo + 1), 365)
-			except Exception:
-				self._progresso["dia_inicial"] = self.get_dia_atual()
-			self._salvar_progresso()
-		# Migração da data de início: a data só passou a ser
-		# guardada depois. Quem já usava o plano antes disso
-		# começou no dia_inicial na data que ele tem no modelo
-		# antigo do calendário (1 de janeiro de 2026 + dia_inicial
-		# − 1) — assim as datas de quem já começou não mudam: o
-		# dia 1 continua sendo 1 de janeiro de 2026 e o dia 365,
-		# 31 de dezembro de 2026.
-		if self._progresso.get("iniciado") and "data_inicio" not in self._progresso:
-			try:
-				inicio = self.get_dia_inicial()
-				self._progresso["data_inicio"] = (datetime.date(2026, 1, 1) + datetime.timedelta(days=inicio - 1)).isoformat()
-			except Exception:
-				pass
-			self._salvar_progresso()
 
 	def _carregar_plano(self):
 		try:
