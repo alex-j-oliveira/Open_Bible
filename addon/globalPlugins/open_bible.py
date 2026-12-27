@@ -5812,6 +5812,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._frame = None
 		self.menuItem = None
 		self._lembreteTimer = None
+		self._planManagerLembrete = None
 
 		if gui and hasattr(gui, "mainFrame") and hasattr(gui.mainFrame, "sysTrayIcon"):
 			try:
@@ -5825,29 +5826,38 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if cm.get_speak_on_startup():
 			wx.CallLater(1500, self._speakRandomFavorite)
 
+		# Gerenciador do plano guardado em memória para o lembrete:
+		# o plano (plano_leitura.json) é lido uma só vez aqui, e
+		# só o progresso (plano_progresso.json, arquivo pequeno)
+		# é relido do disco a cada verificação.
+		try:
+			self._planManagerLembrete = PlanManager(ReadChaptersManager())
+		except Exception:
+			self._planManagerLembrete = None
+
 		self._iniciarTimerLembretePlano()
 
 	def _iniciarTimerLembretePlano(self):
-		"""Verifica os lembretes do plano a cada 10 segundos: um
+		"""Verifica os lembretes do plano a cada 30 segundos: um
 		wx.Timer leve, preso à janela principal do NVDA, parado
 		quando o complemento termina. Na carga, verifica também se
 		algum horário de hoje já passou (o computador pode ter
 		ligado depois da hora, ou o NVDA ter aberto depois dela).
-		O intervalo é de 10 segundos (e não de 1 minuto) para o
-		aviso chegar no máximo uns 10 segundos depois da hora
-		marcada — a verificação em si só compara duas strings de
-		hora e o estado do dia, então continua leve. A verificação
-		da carga (10 segundos depois de abrir o NVDA) ignora o
-		registro de já avisado hoje: se um horário já passou e o
-		dia não está concluído, avisa na abertura mesmo que esse
-		horário já tenha tocado hoje — o aviso da carga é
-		registrado, então o timer não repete ele."""
+		O intervalo é de 30 segundos (e não de 10) para não pesar
+		no NVDA em computadores fracos: o aviso chega no máximo
+		uns 30 segundos depois da hora marcada. A verificação em
+		si só usa o gerenciador guardado em memória, então
+		continua leve. A verificação da carga (10 segundos depois
+		de abrir o NVDA) ignora o registro de já avisado hoje: se
+		um horário já passou e o dia não está concluído, avisa na
+		abertura mesmo que esse horário já tenha tocado hoje — o
+		aviso da carga é registrado, então o timer não repete ele."""
 		try:
 			if not (gui and hasattr(gui, "mainFrame") and gui.mainFrame):
 				return
 			self._lembreteTimer = wx.Timer(gui.mainFrame)
 			gui.mainFrame.Bind(wx.EVT_TIMER, self._onLembreteTick, self._lembreteTimer)
-			self._lembreteTimer.Start(10000)
+			self._lembreteTimer.Start(30000)
 			wx.CallLater(10000, self._verificarLembretePlano, True)
 		except Exception:
 			self._lembreteTimer = None
@@ -5860,9 +5870,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		horário de hoje já passou, dia a ler é o de hoje e ainda
 		não está concluído, ainda não avisado hoje), mostra a
 		notificação do Windows e
-		anuncia no NVDA, e marca o horário como avisado hoje. Lê
-		o progresso do disco a cada vez, para pegar mudanças
-		feitas na tela do plano sem precisar reiniciar o NVDA.
+		anuncia no NVDA, e marca o horário como avisado hoje. Usa
+		o gerenciador do plano guardado em memória — nada é criado
+		aqui e nenhum arquivo grande é relido: só o progresso
+		(plano_progresso.json) é relido do disco, para pegar
+		mudanças feitas na tela do plano sem precisar reiniciar o
+		NVDA. Se o plano não foi iniciado ou nenhum lembrete está
+		ligado, sai sem nem calcular o dia.
 		Com na_carga=True (a verificação única, 10 segundos depois
 		de abrir o NVDA), o registro de já avisado hoje é
 		ignorado: avisa na abertura mesmo que o horário já tenha
@@ -5873,11 +5887,23 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		60 minutos, um intervalo depois do último aviso do dia —
 		para o leitor ser lembrado mesmo sem reiniciar o NVDA."""
 		try:
-			pm = PlanManager(ReadChaptersManager())
-		except Exception:
-			return
-		try:
+			# Gerenciador da janela aberta, quando há uma (ele
+			# sabe a versão da Bíblia aberta, então o dia
+			# concluído leva em conta os capítulos que não
+			# existem nela); senão, o gerenciador guardado em
+			# memória no complemento.
+			pm = None
+			if getattr(self, "_frame", None) is not None:
+				pm = getattr(self._frame, "planManager", None)
+			if pm is None:
+				pm = getattr(self, "_planManagerLembrete", None)
+			if pm is None:
+				return
+			pm.recarregar_progresso()
 			if not pm.foi_iniciado() or not pm.dias:
+				return
+			hora1, ativo1, hora2, ativo2 = pm.get_lembretes()
+			if not ((ativo1 and hora1) or (ativo2 and hora2)):
 				return
 			# O dia a avisar é o dia efetivo: o dia atual, ou o
 			# próximo pendente quando o dia atual já foi concluído
@@ -5897,7 +5923,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			agora = datetime.datetime.now().strftime("%H:%M")
 			hoje = datetime.date.today().isoformat()
-			hora1, ativo1, hora2, ativo2 = pm.get_lembretes()
 			concluido = pm.dia_concluido(dia)
 			devidos = _lembretes_devidos(hora1, ativo1, hora2, ativo2, agora, hoje,
 				pm.lembrete_notificado_hoje(), concluido, ignorar_notificado=na_carga)
