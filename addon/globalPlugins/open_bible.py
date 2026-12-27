@@ -517,8 +517,13 @@ class PlanManager:
 	quando o leitor termina ele — apertando "Próximo" para avançar
 	para o próximo capítulo do dia, ou confirmando no diálogo de
 	conclusão do dia. Só abrir o capítulo para olhar não marca nada."""
-	def __init__(self, readManager):
+	def __init__(self, readManager, disponivel=None):
 		self.readManager = readManager
+		# Função (sigla, capítulo) -> bool dizendo se o capítulo
+		# existe na versão da Bíblia aberta; None = assume que
+		# todos existem (por exemplo, o lembrete antes de abrir
+		# o Open Bible, que não sabe a versão).
+		self._disponivel = disponivel
 		self.path = os.path.join(PLUGIN_BASE_DIR, "plano_leitura.json")
 		self.progressPath = os.path.join(NVDA_CONFIG_BASE, "plano_progresso.json")
 		self.dias = {}
@@ -691,11 +696,31 @@ class PlanManager:
 	def dia_do_capitulo(self, livro, capitulo):
 		return self._capitulo_para_dia.get((livro, capitulo))
 
+	def capitulo_disponivel(self, sigla, cap):
+		"""O capítulo existe na versão da Bíblia aberta? Sem
+		informação da versão, assume que sim."""
+		if self._disponivel is None:
+			return True
+		try:
+			return bool(self._disponivel(sigla, cap))
+		except Exception:
+			return True
+
 	def dia_concluido(self, n):
 		leituras = self.dias.get(n, [])
 		if not leituras:
 			return False
-		return all(self.readManager.is_read(livro, cap) for livro, cap in leituras)
+		for livro, cap in leituras:
+			if self.readManager.is_read(livro, cap):
+				continue
+			if not self.capitulo_disponivel(livro, cap):
+				# Capítulo que não existe nesta versão da Bíblia
+				# (por exemplo, Malaquias 4 nas Bíblias
+				# católicas, ou Esdras 10 na Septuaginta): o dia
+				# é concluído sem ele.
+				continue
+			return False
+		return True
 
 	def foi_iniciado(self):
 		return bool(self._progresso.get("iniciado"))
@@ -1307,7 +1332,7 @@ class BibliaFrame(wx.Frame):
 		self.configManager = configManager
 		self.favoritesManager = favoritesManager
 		self.readManager = ReadChaptersManager()
-		self.planManager = PlanManager(self.readManager)
+		self.planManager = PlanManager(self.readManager, disponivel=self._capitulo_disponivel_plano)
 		self.versaoAtual = versaoAtual
 
 		self.nivel = "livros"
@@ -4397,7 +4422,12 @@ class BibliaFrame(wx.Frame):
 		linhas = []
 		for sigla, cap in self.planoLeituras:
 			nome = NOMES_LIVROS.get(sigla, sigla)
-			marcado = " — concluído" if self.readManager.is_read(sigla, cap) else " — incompleto"
+			if not self.planManager.capitulo_disponivel(sigla, cap):
+				marcado = " — indisponível nesta versão"
+			elif self.readManager.is_read(sigla, cap):
+				marcado = " — concluído"
+			else:
+				marcado = " — incompleto"
 			linhas.append(f"{nome} {cap}{marcado}")
 
 		self.lista.Freeze()
@@ -4783,6 +4813,18 @@ class BibliaFrame(wx.Frame):
 			if self.planManager.foi_iniciado():
 				self.mostrarPlano(dia)
 
+	def _capitulo_disponivel_plano(self, sigla, cap):
+		"""O capítulo do plano existe na versão da Bíblia aberta?
+		Usado pelo plano para não travar o dia quando o capítulo
+		não existe nela (por exemplo, Malaquias 4 nas Bíblias
+		católicas, que só têm 3 capítulos, ou Esdras 10 na
+		Septuaginta)."""
+		try:
+			caps = self.bibleManager.bible_tree.get(sigla)
+			return bool(caps) and cap in caps
+		except Exception:
+			return True
+
 	def _abrirCapituloPlano(self, sigla, cap):
 		"""Abre um capítulo do plano com as mesmas proteções de
 		abrir(): avisa se o livro ou o capítulo não existe nesta
@@ -4812,11 +4854,20 @@ class BibliaFrame(wx.Frame):
 			return
 		alvo = None
 		for sigla, cap in leituras:
+			if not self.planManager.capitulo_disponivel(sigla, cap):
+				continue
 			if not self.readManager.is_read(sigla, cap):
 				alvo = (sigla, cap)
 				break
 		if alvo is None:
-			alvo = leituras[0]
+			# Todos lidos (ou só faltam os indisponíveis nesta
+			# versão): abre o primeiro capítulo que existe nela.
+			for sigla, cap in leituras:
+				if self.planManager.capitulo_disponivel(sigla, cap):
+					alvo = (sigla, cap)
+					break
+			if alvo is None:
+				alvo = leituras[0]
 		self.planoDiaAtual = dia
 		self.planoLeituras = leituras
 		self._push_navigation_state()
@@ -4851,15 +4902,16 @@ class BibliaFrame(wx.Frame):
 		except Exception:
 			pass
 		if indice < len(leituras) - 1:
-			sigla, cap = leituras[indice + 1]
-			self._abrirCapituloPlano(sigla, cap)
-			return
+			for sigla, cap in leituras[indice + 1:]:
+				if self.planManager.capitulo_disponivel(sigla, cap):
+					self._abrirCapituloPlano(sigla, cap)
+					return
 		if self.planManager.dia_concluido(dia):
 			self._dialogoConcluirDiaPlano(dia)
 			return
 		self.anunciar("Ainda há capítulos não lidos neste dia.")
 		for sigla, cap in leituras:
-			if not self.readManager.is_read(sigla, cap):
+			if self.planManager.capitulo_disponivel(sigla, cap) and not self.readManager.is_read(sigla, cap):
 				self.planoDiaAtual = dia
 				self.planoLeituras = leituras
 				self._abrirCapituloPlano(sigla, cap)
