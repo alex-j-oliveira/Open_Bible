@@ -810,15 +810,18 @@ class PlanManager:
 
 	def dias_perdidos(self):
 		"""Dias perdidos: os dias ANTES do dia de hoje que não
-		estão concluídos no complemento — inclusive os dias
-		anteriores ao começo do plano nele, quando não foram
-		lidos aqui. Hoje nunca conta como perdido, porque ainda
-		dá para ler. Calculado na hora, toda vez que a tela do
-		dia é mostrada — nada fica guardado por causa dele."""
+		estão concluídos no complemento, contados a partir do dia
+		em que o plano começou nele (dia_inicial) — quem começa
+		no meio do plano, por exemplo no dia 360, não aparece
+		com centenas de dias perdidos: os dias anteriores ao
+		começo não contam. Hoje nunca conta como perdido, porque
+		ainda dá para ler. Calculado na hora, toda vez que a tela
+		do dia é mostrada — nada fica guardado por causa dele."""
 		if not self.dias or not self.foi_iniciado():
 			return 0
 		hoje = self.dia_hoje_plano()
-		if hoje <= 1:
+		inicio = self.get_dia_inicial()
+		if hoje <= inicio:
 			return 0
 		# Antes da data de início não há atraso nenhum para
 		# contar: o dia de hoje ainda é o dia_inicial.
@@ -828,7 +831,7 @@ class PlanManager:
 		except Exception:
 			pass
 		perdidos = 0
-		for n in range(1, min(hoje, 366)):
+		for n in range(inicio, min(hoje, 366)):
 			if n in self.dias and not self.dia_concluido(n):
 				perdidos += 1
 		return perdidos
